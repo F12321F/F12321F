@@ -10,7 +10,8 @@ This repository holds 旅行分帳本, a travel expense sharing app.
 - `travel-expense/supabase/schema.sql`: Supabase tables, RLS, and the RPC functions the app calls. Tables have RLS with no policies; all access goes through `security definer` functions that require the trip share code. If you add a field, update the schema, `_trip_json`, `_upsert_expense`, and `normalize()` together.
 - `travel-expense/manifest.webmanifest`, `sw.js`, `icons/`: PWA install and offline cache.
 - `travel-expense/app/`: Capacitor Android project. `scripts/copy-web.mjs` copies the web files into `www/`; `assets/` holds icon and splash sources.
-- `.github/workflows/travel-expense-android.yml`: builds a debug APK on push and updates the `travel-split-latest` pre-release.
+- `travel-expense/rates.json`: Bank of Taiwan cash-selling rates, written by `travel-expense/scripts/update-rates.mjs` from `.github/workflows/travel-expense-rates.yml` (weekdays). Do not hand-edit it. Default rate for a currency is: trip custom rate (`state.rates`, overrides only) → bank cash-selling rate → built-in reference rate in `CURRENCIES`.
+- `.github/workflows/travel-expense-android.yml`: builds a debug APK on push (except `rates.json`-only changes) and updates the `travel-split-latest` pre-release.
 
 Document any new deliverable's location and usage in `travel-expense/README.md`.
 
