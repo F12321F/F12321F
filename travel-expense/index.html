@@ -207,6 +207,10 @@ details.panel[open] > summary::after { content: "－"; }
 .rates { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; max-height: 340px; overflow-y: auto; padding-right: 4px; }
 .rate { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 6px 8px; background: var(--sunken); border-radius: 8px; }
 .rate .nm { font-size: 0.8rem; color: var(--muted); }
+.reapply { display: grid; gap: 10px; border-top: 1px dashed var(--line); padding-top: 14px; }
+.reapply-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 10px; background: var(--sunken); border-radius: 8px; cursor: pointer; }
+.reapply-row .chg { font-family: var(--font-mono); font-size: 0.82rem; text-align: right; }
+.reapply-row .sub { grid-column: 2 / -1; font-size: 0.78rem; color: var(--muted); }
 .rate .src { grid-column: 1 / -1; font-size: 0.72rem; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; align-items: center; }
 .rate .src.custom { color: var(--accent); }
 .rate .src button { padding: 0 4px; font-size: 0.72rem; }
@@ -340,6 +344,13 @@ details.panel[open] > summary::after { content: "－"; }
         <input id="rateFilter" type="text" placeholder="搜尋幣別，例如：歐元、EUR" aria-label="搜尋幣別">
         <div id="rateGrid" class="rates"></div>
         <div class="btns"><button id="resetRates" type="button" class="danger">全部改回臺銀匯率</button></div>
+        <div class="reapply">
+          <h3 class="label">舊支出改用目前匯率</h3>
+          <p class="small muted" style="margin:0">把已記好的外幣支出，一次改成上面列出的目前匯率（臺銀現金賣出或你的自訂匯率）。注意：用的是今天的匯率，不是當初換匯那天的匯率。</p>
+          <div id="reapplyList" class="stack" style="gap:6px"></div>
+          <div id="reapplySum" class="hint"></div>
+          <div class="btns"><button id="reapplyBtn" type="button" class="primary">更新勾選幣別的支出</button></div>
+        </div>
       </details>
 
       <details class="panel" id="dataPanel">
@@ -592,7 +603,7 @@ details.panel[open] > summary::after { content: "－"; }
     if (document.activeElement !== $("tripName")) $("tripName").value = state.tripName;
     $("exampleFlag").hidden = !state.isExample;
     $("clearAll").hidden = online(); // 雲端旅程請用「離開此旅程」
-    renderMembers(); renderPayer(); renderSplit(); renderHeader(); renderSettle(); renderList();
+    renderMembers(); renderPayer(); renderSplit(); renderHeader(); renderSettle(); renderList(); renderReapply();
     save();
   }
 
@@ -871,8 +882,65 @@ details.panel[open] > summary::after { content: "－"; }
       return `<div class="rate"><label for="rt_${c[0]}"><span class="code">${c[0]}</span><br><span class="nm">${c[1]}</span></label><input id="rt_${c[0]}" type="number" step="any" min="0" data-rate="${c[0]}" value="${rateOf(c[0])}" aria-label="1 ${c[1]} 等於多少新台幣">
         <span class="src ${src}"><span>${label[src]}</span>${src === "custom" ? `<button type="button" class="ghost" data-unset="${c[0]}">改回${bankRate(c[0]) ? "臺銀" : "參考"}</button>` : ""}</span></div>`;
     }).join("") || `<div class="muted small">找不到符合的幣別</div>`;
+    renderReapply();
     $("rateInfo").textContent = bank ? `臺銀匯率更新時間：${bankDate()}（${Object.keys(bank.rates).length} 種幣別）` : "尚未取得臺銀匯率，暫用參考匯率。連上網路後會自動下載。";
   }
+  // 舊支出改用目前匯率
+  const reapplySkip = new Set(); // 使用者取消勾選的幣別
+  const sameRate = (a, b) => Math.abs(a - b) < 1e-12;
+  function reapplyGroups() {
+    const g = {};
+    for (const e of state.expenses) {
+      if (e.cur === "TWD") continue;
+      const now = rateOf(e.cur);
+      const x = g[e.cur] || (g[e.cur] = { cur: e.cur, now, total: 0, diff: [], old: new Set() });
+      x.total++;
+      if (!sameRate(e.rate, now)) { x.diff.push(e); x.old.add(e.rate); }
+    }
+    return Object.values(g).filter(x => x.diff.length).sort((a, b) => a.cur.localeCompare(b.cur));
+  }
+  function renderReapply() {
+    const groups = reapplyGroups();
+    const list = $("reapplyList");
+    if (!groups.length) {
+      list.innerHTML = `<div class="small muted">${state.expenses.some(e => e.cur !== "TWD") ? "所有外幣支出都已經是目前的匯率。" : "還沒有外幣支出。"}</div>`;
+      $("reapplySum").textContent = ""; $("reapplyBtn").hidden = true; return;
+    }
+    $("reapplyBtn").hidden = false;
+    list.innerHTML = groups.map(x => {
+      const olds = [...x.old];
+      const oldTxt = olds.length === 1 ? olds[0] : `${olds.length} 種匯率`;
+      const src = rateSource(x.cur) === "custom" ? "自訂" : rateSource(x.cur) === "bank" ? "臺銀" : "參考";
+      return `<label class="reapply-row"><input type="checkbox" data-reapply="${x.cur}"${reapplySkip.has(x.cur) ? "" : " checked"}>
+        <span><span class="code">${x.cur}</span> ${esc(CUR_NAME[x.cur])}</span>
+        <span class="chg">${oldTxt} → ${x.now}</span>
+        <span class="sub">${x.diff.length} 筆要更新（共 ${x.total} 筆），新匯率來源：${src}</span></label>`;
+    }).join("");
+    let before = 0, after = 0, n = 0;
+    for (const x of groups) if (!reapplySkip.has(x.cur)) for (const e of x.diff) { before += e.amount * e.rate; after += e.amount * x.now; n++; }
+    $("reapplySum").textContent = n ? `會更新 ${n} 筆，這些支出合計從 ${fmt(before)} 變成 ${fmt(after)}。` : "請勾選要更新的幣別。";
+    $("reapplyBtn").disabled = !n;
+  }
+  $("reapplyList").addEventListener("change", ev => {
+    const c = ev.target.dataset && ev.target.dataset.reapply; if (!c) return;
+    if (ev.target.checked) reapplySkip.delete(c); else reapplySkip.add(c);
+    renderReapply();
+  });
+  $("reapplyBtn").addEventListener("click", e => arm(e.target, "確定更新？", () => {
+    let n = 0;
+    for (const x of reapplyGroups()) {
+      if (reapplySkip.has(x.cur)) continue;
+      for (const old of x.diff) {
+        const rec = { ...old, rate: x.now };
+        state.expenses = state.expenses.map(y => y.id === rec.id ? rec : y);
+        enqueue("upsert_expense", { p_expense: rec });
+        n++;
+      }
+    }
+    if (editingId) resetForm(true);
+    render(); toast(`已更新 ${n} 筆支出的匯率`);
+  }));
+
   function ratesChanged(msg) {
     save(); enqueue("update_trip", { p_rates: state.rates });
     if (!editingId) setCur($("fCur").value);
