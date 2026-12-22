@@ -1,0 +1,43 @@
+name: 旅行分帳本 更新臺銀匯率
+
+on:
+  schedule:
+    # 臺灣時間週一至週五 09:07、13:07、17:07（臺銀營業日掛牌時段）
+    - cron: "7 1,5,9 * * 1-5"
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/travel-expense-rates.yml"
+      - "travel-expense/scripts/update-rates.mjs"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: travel-expense-rates
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download Bank of Taiwan cash selling rates
+        run: node travel-expense/scripts/update-rates.mjs
+
+      - name: Commit if rates changed
+        run: |
+          if [ -z "$(git status --porcelain -- travel-expense/rates.json)" ]; then
+            echo "No change."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add travel-expense/rates.json
+          git commit -m "Update Bank of Taiwan cash rates"
+          git push

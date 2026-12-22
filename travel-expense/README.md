@@ -26,6 +26,16 @@ npx cap open android       # 或用 Android Studio 開啟
 
 安裝後有獨立圖示、全螢幕開啟，沒有網路也能使用（`sw.js` 會快取程式）。
 
+## 匯率
+
+- 外幣預設使用**臺灣銀行現金賣出匯率**（1 外幣 = ? 新台幣），也就是出國前在臺灣換外幣現金的成本。
+- `.github/workflows/travel-expense-rates.yml` 在臺灣時間週一至週五 09:07、13:07、17:07 執行 `travel-expense/scripts/update-rates.mjs`，下載臺銀牌告匯率並更新 `travel-expense/rates.json`（匯率沒變就不提交）。也可在 GitHub Actions 手動執行。
+- 網頁版讀同網站的 `rates.json`；Android App 從 `config.js` 的 `ratesUrl`（GitHub Pages）下載，拿不到時用打包時的版本，再拿不到用參考匯率。
+- 臺銀沒有現金牌告的幣別（例如越南盾以外的部分東南亞、中南美幣別）使用內建參考匯率，請依實際換匯修改。
+- 「匯率設定」可把某幣別改成自訂匯率（例如換匯收據上的匯率），自訂後不再自動更新；雲端旅程的旅伴共用自訂匯率。按「改回臺銀」或「全部改回臺銀匯率」恢復。
+- 每筆支出存的是記帳當下的匯率，之後匯率更新不會改動已記好的帳。
+- 刷卡的實際成本通常是即期匯率加約 1.5% 手續費，會比現金賣出略低；在意差額時可在該筆支出手動改匯率。
+
 ## 雲端同步（Supabase）
 
 設定好之後，旅程資料會存到 Supabase，旅伴輸入同一組分享碼就能一起記帳，每 15 秒自動同步。沒有網路時，變更會先放在手機裡，恢復連線後自動上傳。
@@ -73,7 +83,8 @@ npx cap open android       # 或用 Android Studio 開啟
 | 路徑 | 說明 |
 | --- | --- |
 | `index.html` | 程式本體（網頁版與 App 共用） |
-| `config.js` | Supabase 連線設定（只放 anon / publishable 金鑰） |
+| `config.js` | Supabase 連線設定（只放 anon / publishable 金鑰）、臺銀匯率檔網址 |
+| `rates.json`, `scripts/update-rates.mjs` | 臺銀現金賣出匯率與每天更新它的腳本 |
 | `supabase/schema.sql` | Supabase 資料表、RLS 與 API 函式 |
 | `manifest.webmanifest`, `sw.js`, `icons/` | PWA 安裝設定、離線快取、圖示 |
 | `app/` | Capacitor Android 專案（`android/` 為原生專案） |

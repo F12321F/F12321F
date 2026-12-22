@@ -207,6 +207,9 @@ details.panel[open] > summary::after { content: "－"; }
 .rates { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; max-height: 340px; overflow-y: auto; padding-right: 4px; }
 .rate { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 6px 8px; background: var(--sunken); border-radius: 8px; }
 .rate .nm { font-size: 0.8rem; color: var(--muted); }
+.rate .src { grid-column: 1 / -1; font-size: 0.72rem; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+.rate .src.custom { color: var(--accent); }
+.rate .src button { padding: 0 4px; font-size: 0.72rem; }
 .rate input { padding: 4px 8px; text-align: right; font-family: var(--font-mono); font-size: 0.85rem; }
 
 .sync-pill {
@@ -299,6 +302,7 @@ details.panel[open] > summary::after { content: "－"; }
           <label class="field" id="rateField"><span>匯率（1 <span id="rateCode">JPY</span> = ? 新台幣）</span>
             <input id="fRate" type="number" inputmode="decimal" min="0" step="any">
           </label>
+          <div id="rateSrc" class="hint"></div>
           <div id="convHint" class="hint"></div>
           <label class="field">誰付的錢<select id="fPayer"></select></label>
           <div class="field" style="display:grid;gap:8px">
@@ -331,10 +335,11 @@ details.panel[open] > summary::after { content: "－"; }
 
       <details class="panel" id="ratePanel">
         <summary>匯率設定</summary>
-        <p class="small muted" style="margin:0">預設為參考匯率（1 外幣可換多少新台幣），請依實際換匯或刷卡匯率修改。修改後只會套用到之後新增的支出；舊的支出可按「編輯」個別調整。</p>
+        <p class="small muted" style="margin:0">預設使用<strong>臺灣銀行現金賣出匯率</strong>（1 外幣 = ? 新台幣），每天自動更新；臺銀沒有掛牌現金價的幣別使用參考匯率。改成自己的匯率（例如換匯收據上的匯率）後就不會再自動更新，雲端旅程的旅伴會共用。只影響之後新增的支出，舊的支出可按「編輯」個別調整。</p>
+        <div id="rateInfo" class="small muted"></div>
         <input id="rateFilter" type="text" placeholder="搜尋幣別，例如：歐元、EUR" aria-label="搜尋幣別">
         <div id="rateGrid" class="rates"></div>
-        <div class="btns"><button id="resetRates" type="button" class="danger">恢復預設匯率</button></div>
+        <div class="btns"><button id="resetRates" type="button" class="danger">全部改回臺銀匯率</button></div>
       </details>
 
       <details class="panel" id="dataPanel">
@@ -416,7 +421,35 @@ details.panel[open] > summary::after { content: "－"; }
   ];
   const POPULAR = 14; // TWD 以外，前 14 個列為「常用」
   const CUR_NAME = Object.fromEntries(CURRENCIES.map(c => [c[0], c[1]]));
+  // 參考匯率：臺銀沒有現金牌告、或還沒下載到臺銀匯率時使用
   const DEFAULT_RATES = Object.fromEntries(CURRENCIES.map(c => [c[0], c[2]]));
+  // 旅程的 rates 只存「自訂」匯率；沒自訂的幣別用臺銀現金賣出，再沒有就用參考匯率
+  const BANK_KEY = "travel-split-bank-rates-v1";
+  let bank = (() => { try { const b = JSON.parse(localStorage.getItem(BANK_KEY)); return b && b.rates ? b : null; } catch (e) { return null; } })();
+  const bankRate = c => (bank && Number(bank.rates[c]) > 0 ? Number(bank.rates[c]) : null);
+  function rateOf(c) {
+    if (c === "TWD") return 1;
+    return Number(state.rates[c]) > 0 ? Number(state.rates[c]) : (bankRate(c) || DEFAULT_RATES[c]);
+  }
+  function rateSource(c) {
+    if (Number(state.rates[c]) > 0) return "custom";
+    return bankRate(c) ? "bank" : "ref";
+  }
+  const bankDate = () => {
+    if (!bank || !bank.fetchedAt) return "";
+    const d = new Date(bank.fetchedAt);
+    return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+  // 舊版會把整張參考匯率表和「最近用過的匯率」存進旅程；等於參考值的視為未自訂
+  function cleanRates(r) {
+    const out = {};
+    for (const [c, v] of Object.entries(r || {})) {
+      if (c === "TWD" || !CUR_NAME[c] || !(Number(v) > 0)) continue;
+      if (Math.abs(Number(v) - DEFAULT_RATES[c]) < 1e-9) continue;
+      out[c] = Number(v);
+    }
+    return out;
+  }
   const ZERO_DEC = new Set(["TWD", "JPY", "KRW", "VND", "IDR", "KHR", "LAK", "MMK", "MNT", "CLP", "ISK", "HUF"]);
   const SYMBOL = { TWD: "NT$", JPY: "¥", USD: "US$", KRW: "₩", HKD: "HK$", CNY: "CN¥", EUR: "€", GBP: "£", THB: "฿" };
   const CATS = ["餐飲", "交通", "住宿", "門票", "購物", "其他"];
@@ -441,7 +474,7 @@ details.panel[open] > summary::after { content: "－"; }
       tripName: "範例：京都大阪五日遊",
       isExample: true,
       members: m,
-      rates: { ...DEFAULT_RATES },
+      rates: {},
       displayCur: "TWD",
       expenses: [
         { id: uid(), date: d(4), desc: "桃園機場來回接送", cat: "交通", amount: 2400, cur: "TWD", rate: 1, payer: "a", mode: "equal", split: all, custom: {} },
@@ -456,7 +489,7 @@ details.panel[open] > summary::after { content: "－"; }
   }
 
   function emptyState() {
-    return { tripName: "我的旅程", isExample: false, members: [], rates: { ...DEFAULT_RATES }, displayCur: "TWD", expenses: [] };
+    return { tripName: "我的旅程", isExample: false, members: [], rates: {}, displayCur: "TWD", expenses: [] };
   }
 
   function normalize(s) {
@@ -466,7 +499,7 @@ details.panel[open] > summary::after { content: "－"; }
       tripName: String(s.tripName || "我的旅程").slice(0, 40),
       isExample: !!s.isExample,
       members: s.members.filter(m => m && m.id && m.name).map(m => ({ id: String(m.id), name: String(m.name).slice(0, 16) })),
-      rates: { ...DEFAULT_RATES, ...(s.rates || {}) },
+      rates: cleanRates(s.rates),
       displayCur: CUR_NAME[s.displayCur] ? s.displayCur : "TWD",
       expenses: s.expenses.filter(e => e && ids.has(e.payer) && CUR_NAME[e.cur] && Number(e.amount) > 0).map(e => ({
         id: String(e.id || uid()), date: String(e.date || today()), desc: String(e.desc || "").slice(0, 40),
@@ -543,7 +576,7 @@ details.panel[open] > summary::after { content: "－"; }
     return res;
   }
   const nameOf = id => (state.members.find(m => m.id === id) || { name: "（已移除）" }).name;
-  const disp = twd => twd / (state.rates[state.displayCur] || 1);
+  const disp = twd => twd / (rateOf(state.displayCur) || 1);
 
   // ---------- 下拉選單 ----------
   function curOptions(sel) {
@@ -703,8 +736,18 @@ details.panel[open] > summary::after { content: "－"; }
     $("fCur").value = cur;
     $("rateCode").textContent = cur;
     $("rateField").hidden = cur === "TWD";
-    $("fRate").value = cur === "TWD" ? 1 : (rate ?? state.rates[cur]);
+    $("fRate").value = cur === "TWD" ? 1 : (rate ?? rateOf(cur));
+    renderRateSrc(rate !== undefined);
     updateSplitHint();
+  }
+  function renderRateSrc(fromExpense) {
+    const cur = $("fCur").value, el = $("rateSrc");
+    if (cur === "TWD") { el.textContent = ""; return; }
+    if (fromExpense) { el.textContent = "這筆支出原本記錄的匯率"; return; }
+    const src = rateSource(cur);
+    el.textContent = src === "custom" ? "旅程自訂匯率（可在「匯率設定」改回臺銀）"
+      : src === "bank" ? `臺灣銀行現金賣出，${bankDate()} 更新`
+      : bank ? "參考匯率（臺銀無此幣別現金牌告，請依實際換匯修改）" : "參考匯率（尚未取得臺銀匯率，連上網路後會自動更新）";
   }
   function resetForm(keepCur = true) {
     editingId = null;
@@ -759,7 +802,6 @@ details.panel[open] > summary::after { content: "－"; }
     if (editingId) state.expenses = state.expenses.map(x => x.id === editingId ? rec : x);
     else state.expenses.push(rec);
     enqueue("upsert_expense", { p_expense: rec });
-    if (cur !== "TWD" && state.rates[cur] !== rate) { state.rates[cur] = rate; enqueue("update_trip", { p_rates: state.rates }); } // 記住最近使用的匯率
     const wasEdit = !!editingId;
     resetForm(true);
     render(); renderRates();
@@ -769,6 +811,7 @@ details.panel[open] > summary::after { content: "－"; }
   $("cancelEdit").addEventListener("click", () => { resetForm(true); render(); });
   $("fCur").addEventListener("change", e => setCur(e.target.value));
   ["fAmount", "fRate"].forEach(id => $(id).addEventListener("input", updateSplitHint));
+  $("fRate").addEventListener("input", () => { if ($("fCur").value !== "TWD") $("rateSrc").textContent = "這筆支出使用手動輸入的匯率"; });
   document.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener("change", () => { readSplit(); renderSplit(); }));
   $("splitList").addEventListener("input", () => { readSplit(); updateSplitHint(); });
   $("selAll").addEventListener("click", () => { splitDraft.equal = state.members.map(x => x.id); renderSplit(); });
@@ -822,17 +865,51 @@ details.panel[open] > summary::after { content: "－"; }
   // 匯率
   function renderRates() {
     const q = $("rateFilter").value.trim().toLowerCase();
-    $("rateGrid").innerHTML = CURRENCIES.slice(1).filter(c => !q || c[0].toLowerCase().includes(q) || c[1].includes(q)).map(c =>
-      `<label class="rate"><span><span class="code">${c[0]}</span><br><span class="nm">${c[1]}</span></span><input type="number" step="any" min="0" data-rate="${c[0]}" value="${state.rates[c[0]]}" aria-label="1 ${c[1]} 等於多少新台幣"></label>`).join("")
-      || `<div class="muted small">找不到符合的幣別</div>`;
+    const label = { custom: "自訂", bank: "臺銀現金賣出", ref: "參考匯率" };
+    $("rateGrid").innerHTML = CURRENCIES.slice(1).filter(c => !q || c[0].toLowerCase().includes(q) || c[1].includes(q)).map(c => {
+      const src = rateSource(c[0]);
+      return `<div class="rate"><label for="rt_${c[0]}"><span class="code">${c[0]}</span><br><span class="nm">${c[1]}</span></label><input id="rt_${c[0]}" type="number" step="any" min="0" data-rate="${c[0]}" value="${rateOf(c[0])}" aria-label="1 ${c[1]} 等於多少新台幣">
+        <span class="src ${src}"><span>${label[src]}</span>${src === "custom" ? `<button type="button" class="ghost" data-unset="${c[0]}">改回${bankRate(c[0]) ? "臺銀" : "參考"}</button>` : ""}</span></div>`;
+    }).join("") || `<div class="muted small">找不到符合的幣別</div>`;
+    $("rateInfo").textContent = bank ? `臺銀匯率更新時間：${bankDate()}（${Object.keys(bank.rates).length} 種幣別）` : "尚未取得臺銀匯率，暫用參考匯率。連上網路後會自動下載。";
+  }
+  function ratesChanged(msg) {
+    save(); enqueue("update_trip", { p_rates: state.rates });
+    if (!editingId) setCur($("fCur").value);
+    renderRates(); renderSettle(); toast(msg);
   }
   $("rateFilter").addEventListener("input", renderRates);
   $("rateGrid").addEventListener("change", ev => {
     const c = ev.target.dataset.rate, v = Number(ev.target.value); if (!c) return;
-    if (v > 0) { state.rates[c] = v; save(); enqueue("update_trip", { p_rates: state.rates }); if ($("fCur").value === c && !editingId) $("fRate").value = v; updateSplitHint(); renderSettle(); toast(`${c} 匯率已更新`); }
-    else ev.target.value = state.rates[c];
+    if (v > 0) { state.rates[c] = v; ratesChanged(`${c} 改用自訂匯率`); }
+    else ev.target.value = rateOf(c);
   });
-  $("resetRates").addEventListener("click", e => arm(e.target, "確定恢復？", () => { state.rates = { ...DEFAULT_RATES }; save(); enqueue("update_trip", { p_rates: state.rates }); renderRates(); setCur($("fCur").value); renderSettle(); toast("已恢復預設匯率"); }));
+  $("rateGrid").addEventListener("click", ev => {
+    const c = ev.target.dataset && ev.target.dataset.unset; if (!c) return;
+    delete state.rates[c]; ratesChanged(`${c} 已改回${bankRate(c) ? "臺銀現金賣出" : "參考"}匯率`);
+  });
+  $("resetRates").addEventListener("click", e => arm(e.target, "確定改回？", () => { state.rates = {}; ratesChanged("已全部改回臺銀匯率"); }));
+
+  // 臺銀現金賣出匯率：GitHub Actions 每天更新 rates.json；App 先用本機存的，再到網路抓最新的
+  async function loadBankRates() {
+    const urls = ["rates.json"];
+    const remote = (window.TRAVEL_SPLIT_CONFIG || {}).ratesUrl;
+    if (remote) { if (window.Capacitor) urls.unshift(remote); else urls.push(remote); }
+    for (const u of urls) {
+      try {
+        const res = await fetch(u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" });
+        if (!res.ok) continue;
+        const b = await res.json();
+        if (!b || typeof b.rates !== "object" || !b.fetchedAt) continue;
+        if (bank && bank.fetchedAt >= b.fetchedAt) return; // 沒有更新的資料
+        bank = { fetchedAt: b.fetchedAt, rates: b.rates };
+        try { localStorage.setItem(BANK_KEY, JSON.stringify(bank)); } catch (e) { /* 忽略 */ }
+        if (!editingId) setCur($("fCur").value);
+        renderRates(); renderSettle();
+        return;
+      } catch (e) { /* 換下一個來源 */ }
+    }
+  }
 
   // 資料
   $("copyJson").addEventListener("click", () => copy(JSON.stringify(state, null, 2), "已複製備份文字"));
@@ -1085,6 +1162,7 @@ details.panel[open] > summary::after { content: "－"; }
   render();
   renderRates();
   renderCloud();
+  loadBankRates();
   if (online()) { $("cloudPanel").open = true; flush().then(() => pull(true)); }
   // 邀請連結 ?trip=分享碼
   const invite = new URLSearchParams(location.search).get("trip");

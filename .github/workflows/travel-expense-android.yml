@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "travel-expense/**"
+      - "!travel-expense/rates.json" # 每天的匯率更新不重建 APK（App 會自己下載最新匯率）
       - ".github/workflows/travel-expense-android.yml"
   workflow_dispatch:
 

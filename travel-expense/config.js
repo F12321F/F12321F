@@ -5,5 +5,7 @@
 // 留空時，使用者也可以在 App 的「雲端同步」面板自行輸入。
 window.TRAVEL_SPLIT_CONFIG = {
   supabaseUrl: "https://lnjbtvieltzhhcxzuruk.supabase.co",
-  supabaseKey: "sb_publishable_dsufs3Z9ItMTA74VYjVeOg_qFTLhiTF"
+  supabaseKey: "sb_publishable_dsufs3Z9ItMTA74VYjVeOg_qFTLhiTF",
+  // 臺灣銀行現金賣出匯率（GitHub Actions 每天更新）。Android App 從這裡下載最新匯率。
+  ratesUrl: "https://f12321f.github.io/F12321F/travel-expense/rates.json"
 };
